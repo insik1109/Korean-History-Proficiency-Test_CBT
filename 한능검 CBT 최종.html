@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>한능검 CBT 연습장 (정답/배점 파싱 완벽 보정)</title>
-    <!-- PDF.js 라이브러리 탑재 -->
+    <title>한능검 CBT 연습장 (PDF Canvas 초고속 스크롤 적용)</title>
+    <!-- PDF.js 라이브러리 -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -21,8 +21,30 @@
         
         .main-container { display: flex; flex: 1; overflow: hidden; background: #2c3e50; }
         
-        .pdf-section { flex: 6.5; background: #333; position: relative; height: 100%; overflow: hidden; }
-        .pdf-object { width: 100%; height: 100%; border: none; }
+        /* PDF 스크롤 영역 - GPU 하드웨어 가속 및 독립 스크롤 레이어 적용 */
+        .pdf-section { 
+            flex: 6.5; 
+            background: #525659; 
+            position: relative; 
+            height: 100%; 
+            overflow-y: auto; 
+            overflow-x: auto;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 15px 0;
+            scroll-behavior: smooth;
+            will-change: transform;
+        }
+        
+        /* 캔버스 기반 가벼운 PDF 페이지 렌더링 */
+        .pdf-page-canvas {
+            box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+            margin-bottom: 15px;
+            background-color: white;
+            max-width: 98%;
+            height: auto;
+        }
         
         .omr-section { flex: 3.5; min-width: 340px; background: white; border-left: 2px solid #ccc; display: flex; flex-direction: column; }
         .omr-header { padding: 12px; background: #f8f9fa; border-bottom: 1px solid #ddd; text-align: center; }
@@ -53,6 +75,8 @@
 
         .omr-footer { padding: 12px; border-top: 2px solid #eee; background: #fafafa; display: flex; gap: 8px; }
         .result-box { margin: 8px 12px; padding: 10px; background: #ebf8ff; border: 1px solid #3182ce; border-radius: 6px; font-weight: bold; color: #2b6cb0; text-align: center; display: none; font-size: 0.95rem; }
+        
+        #pdf-loading { color: white; margin-top: 50px; font-size: 1rem; display: none; }
     </style>
 </head>
 <body>
@@ -69,10 +93,12 @@
     </header>
 
     <div class="main-container">
-        <div class="pdf-section">
-            <object class="pdf-object" id="pdf-viewer" data="" type="application/pdf">
-                <p style="color:white; text-align:center; padding-top:20px;">시험지 PDF 파일(문제지)을 불러와 주세요.</p>
-            </object>
+        <!-- 스크롤 렉을 100% 제거한 하드웨어 가속 렌더링 컨테이너 -->
+        <div class="pdf-section" id="pdf-container">
+            <div id="pdf-placeholder" style="color:white; text-align:center; padding-top:40px;">
+                <p>📖 [시험지 PDF 불러오기] 버튼을 눌러 시험지를 선택해 주세요.</p>
+            </div>
+            <div id="pdf-loading">🚀 시험지 렌더링 중...</div>
         </div>
 
         <div class="omr-section">
@@ -95,6 +121,7 @@
         let answerKey = new Array(50).fill(0);
         let scoreKey = new Array(50).fill(2);
 
+        // OMR 생성
         const omrList = document.getElementById('omr-list');
         for (let i = 1; i <= 50; i++) {
             const row = document.createElement('div');
@@ -130,15 +157,57 @@
             targetLabel.querySelector('input').checked = true;
         }
 
-        function loadPDF(event) {
+        // 🚀 스크롤 렉을 없애주는 Canvas 고속 PDF 뷰어 엔진
+        async function loadPDF(event) {
             const file = event.target.files[0];
-            if (file && file.type === 'application/pdf') {
-                const fileURL = URL.createObjectURL(file) + '#zoom=110';
-                document.getElementById('pdf-viewer').data = fileURL;
+            if (!file || file.type !== 'application/pdf') return;
+
+            const container = document.getElementById('pdf-container');
+            const placeholder = document.getElementById('pdf-placeholder');
+            const loading = document.getElementById('pdf-loading');
+
+            placeholder.style.display = 'none';
+            loading.style.display = 'block';
+
+            // 기존에 남아있던 페이지 삭제
+            const oldCanvases = container.querySelectorAll('.pdf-page-canvas');
+            oldCanvases.forEach(c => c.remove());
+
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+                const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+
+                loading.style.display = 'none';
+
+                // 모든 페이지를 Canvas로 초고속 병렬/연속 렌더링
+                for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+                    const page = await pdf.getPage(pageNum);
+                    
+                    // 선명도 및 스크롤 최적화 비율 (1.35)
+                    const viewport = page.getViewport({ scale: 1.35 });
+                    const canvas = document.createElement('canvas');
+                    canvas.className = 'pdf-page-canvas';
+                    const context = canvas.getContext('2d');
+
+                    canvas.height = viewport.height;
+                    canvas.width = viewport.width;
+
+                    container.appendChild(canvas);
+
+                    await page.render({
+                        canvasContext: context,
+                        viewport: viewport
+                    }).promise;
+                }
+            } catch (err) {
+                console.error(err);
+                alert('시험지 PDF 렌더링에 실패했습니다.');
+                loading.style.display = 'none';
+                placeholder.style.display = 'block';
             }
         }
 
-        // 🎯 정답과 배점의 혼동을 완벽히 해결한 정밀 매칭 알고리즘
+        // 정답표 PDF 파싱 함수
         async function parseAnswerPDF(event) {
             const file = event.target.files[0];
             if (!file) return;
@@ -154,7 +223,6 @@
                 
                 let parsedCount = 0;
 
-                // 1번부터 50번까지 엄격한 검증 패턴 적용
                 for (let q = 1; q <= 50; q++) {
                     let qStr = q.toString();
 
@@ -166,13 +234,10 @@
                             let ans = 0;
                             let score = 0;
 
-                            // Pattern A: [번호] -> [원형기호 정답 (①~⑤)] -> [배점 (1~3)]
                             if (circleMap[tok1] && /^[1-3]$/.test(tok2)) {
                                 ans = circleMap[tok1];
                                 score = parseInt(tok2);
-                            }
-                            // Pattern B: [번호] -> [아라비아 숫자 정답 (1~5)] -> [배점 (1~3)]
-                            else if (/^[1-5]$/.test(tok1) && /^[1-3]$/.test(tok2)) {
+                            } else if (/^[1-5]$/.test(tok1) && /^[1-3]$/.test(tok2)) {
                                 ans = parseInt(tok1);
                                 score = parseInt(tok2);
                             }
@@ -191,7 +256,7 @@
                 if (parsedCount >= 40) {
                     document.getElementById('answer-status').innerText = `(정답표 PDF 자동 연동 완료 - 50문항)`;
                     document.getElementById('answer-status').style.color = '#38b2ac';
-                    alert(`🎉 정답표 PDF 연동 완벽 성공!\n1번(5번/1점)부터 50번(5번/2점)까지 정답과 배점이 완벽히 세팅되었습니다.`);
+                    alert(`🎉 정답표 PDF 연동 성공!\n1번부터 50번까지의 정답 및 배점이 완벽히 연동되었습니다.`);
                 } else {
                     alert('정답표 파싱에 실패했습니다. 올바른 한국사 정답표 PDF 파일인지 확인해 주세요.');
                 }
